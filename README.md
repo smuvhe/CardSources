@@ -63,9 +63,14 @@ git push -u origin main
 
 ### 第 2 步：下载构建产物
 
-1. 打开仓库页面 → 顶部 **Actions** → 点最新一次 **Build CardSources AddOn**。
-2. 等它变绿（第一次约 1~3 分钟；失败时把红色步骤的日志最后 30 行发给我改）。
-3. 页面底部 **Artifacts** → 下载 `CardSources.dylib`（下载下来是 zip，解压得到 `CardSources.dylib`）。
+方式 A（推荐，直接出现在 Releases）：
+1. 仓库页面 → **Actions** → 左侧点 **Build CardSources AddOn** → 右侧 **Run workflow** → 选 `main` → **Run workflow**。
+   （或者发标签：`git tag v1.0.0 && git push origin v1.0.0`，会创建正式版 Release。）
+2. 等运行变绿后，打开仓库首页右侧 **Releases** → 点 `CardSources nightly`（或你的版本号）→ 在 Assets 里直接下载 `CardSources.dylib`。
+
+方式 B（Actions Artifact，需要登录 GitHub，90 天后过期）：
+1. 仓库页面 → **Actions** → 点最新一次 **Build CardSources AddOn**。
+2. 页面底部 **Artifacts** → 下载 `CardSources.dylib`（zip，解压得到 `CardSources.dylib`）。
 
 本地没有 Mac/Xcode 也能构建，构建在 GitHub 的 macOS runner 上完成（用 Xcode 自带的 iOS SDK 和 `swiftc`/`clang`）。
 
