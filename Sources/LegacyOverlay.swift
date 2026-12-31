@@ -15,6 +15,7 @@ import UIKit
 public final class CardSourcesOverlay: NSObject {
     private static var hosting: UIHostingController<SourcesHomeView>?
     private static var hostController: UIViewController?
+    private static var hostView: UIView?
     private static var refreshScheduled = false
 
     /// Called from the swizzled UIKit methods in Entry.m.
@@ -34,11 +35,10 @@ public final class CardSourcesOverlay: NSObject {
         guard let tabBar = findTabBarController(from: keyWindow()?.rootViewController) else {
             return false
         }
-        let localized = NSLocalizedString("lc.tabView.apps", comment: "")
-        let titles = Set([localized, "Apps"])
+        let appsTitles: Set<String> = [lcLocalized("lc.tabView.apps"), "Apps", "App"]
         if let items = tabBar.tabBar.items {
             for (index, item) in items.enumerated() {
-                if let title = item.title, titles.contains(title) {
+                if let title = item.title, appsTitles.contains(title) {
                     tabBar.selectedIndex = index
                     return true
                 }
@@ -46,14 +46,29 @@ public final class CardSourcesOverlay: NSObject {
         }
         if let controllers = tabBar.viewControllers {
             for (index, controller) in controllers.enumerated() {
-                if let title = controller.tabBarItem.title, titles.contains(title) {
+                if let title = controller.tabBarItem.title, appsTitles.contains(title) {
                     tabBar.selectedIndex = index
                     return true
                 }
             }
         }
-        if tabBar.viewControllers?.count ?? 0 > 1 {
+        if #available(iOS 18.0, *) {
+            for (index, tab) in tabBar.tabs.enumerated() {
+                if appsTitles.contains(tab.title) {
+                    tabBar.selectedIndex = index
+                    return true
+                }
+            }
+        }
+        let count = tabCount(tabBar)
+        if count >= 4 {
+            // Primary LiveContainer: Sources, Apps, Tweaks, Settings [, Search]
             tabBar.selectedIndex = 1
+            return true
+        }
+        if count >= 2 {
+            // Secondary LiveContainer (multi-LC): Apps, Settings [, Search]
+            tabBar.selectedIndex = 0
             return true
         }
         return false
@@ -74,12 +89,12 @@ public final class CardSourcesOverlay: NSObject {
         guard let host = hostController(from: tabBar), host.isViewLoaded else { return }
 
         attachIfNeeded(to: host)
-        guard let hosting else { return }
-        if hosting.view.superview != host.view {
-            host.view.addSubview(hosting.view)
+        guard let hosting, let hostView else { return }
+        if hosting.view.superview !== hostView {
+            hostView.addSubview(hosting.view)
         }
-        hosting.view.frame = host.view.bounds
-        host.view.bringSubviewToFront(hosting.view)
+        hosting.view.frame = hostView.bounds
+        hostView.bringSubviewToFront(hosting.view)
         hosting.view.isHidden = false
         SourceStore.shared.loadIfNeeded()
     }
@@ -89,7 +104,8 @@ public final class CardSourcesOverlay: NSObject {
     }
 
     private static func attachIfNeeded(to host: UIViewController) {
-        if hostController === host, let hosting, hosting.parent === host {
+        if hostController === host, let hosting, hosting.parent === host,
+           let hostView, hosting.view.superview === hostView {
             return
         }
         if let old = hosting {
@@ -97,8 +113,8 @@ public final class CardSourcesOverlay: NSObject {
             old.view.removeFromSuperview()
             old.removeFromParent()
         }
-        let root = SourcesHomeView(store: SourceStore.shared, handler: CardSourcesURLHandler.shared)
-        let controller = UIHostingController(rootView: root)
+        let rootView = SourcesHomeView(store: SourceStore.shared, handler: CardSourcesURLHandler.shared)
+        let controller = UIHostingController(rootView: rootView)
         controller.view.backgroundColor = .systemGroupedBackground
         controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         host.addChild(controller)
@@ -107,21 +123,49 @@ public final class CardSourcesOverlay: NSObject {
         controller.didMove(toParent: host)
         hosting = controller
         hostController = host
+        hostView = host.view
+        NSLog("[CardSources] overlay attached to %@", NSStringFromClass(type(of: host)))
     }
 
     private static func selectedTabIsSources(_ tabBar: UITabBarController) -> Bool {
-        let sourcesTitle = NSLocalizedString("lc.tabView.sources", comment: "")
-        let titles = Set([sourcesTitle, "Sources"])
-        if let title = tabBar.selectedViewController?.tabBarItem.title,
-           !title.isEmpty {
-            // A real title is authoritative (in particular "Search" on
-            // iOS 26+ must not be treated as the Sources tab).
-            return titles.contains(title)
+        let sourcesTitles: Set<String> = [lcLocalized("lc.tabView.sources"), "Sources", "源"]
+        if let title = tabBar.selectedViewController?.tabBarItem.title, !title.isEmpty {
+            if sourcesTitles.contains(title) { return true }
         }
-        if let title = tabBar.selectedViewController?.title, !title.isEmpty {
-            return titles.contains(title)
+        if let title = tabBar.selectedViewController?.title, !title.isEmpty,
+           sourcesTitles.contains(title) {
+            return true
         }
-        return tabBar.selectedIndex == 0
+        if #available(iOS 18.0, *) {
+            if let title = tabBar.selectedTab?.title, !title.isEmpty,
+               sourcesTitles.contains(title) {
+                return true
+            }
+            let index = tabBar.selectedIndex
+            if index >= 0, index < tabBar.tabs.count {
+                let title = tabBar.tabs[index].title
+                if !title.isEmpty, sourcesTitles.contains(title) { return true }
+            }
+            if let items = tabBar.tabBar.items,
+               tabBar.selectedIndex >= 0, tabBar.selectedIndex < items.count {
+                if let title = items[tabBar.selectedIndex].title, !title.isEmpty,
+                   sourcesTitles.contains(title) {
+                    return true
+                }
+            }
+        }
+        if let navigation = tabBar.selectedViewController as? UINavigationController {
+            let title = navigation.topViewController?.navigationItem.title
+                ?? navigation.navigationBar.topItem?.title
+            if let title, !title.isEmpty, sourcesTitles.contains(title) {
+                return true
+            }
+        }
+        // Same fallback as LCSourcesGrid: in 3.8.0 the built-in Sources tab is
+        // always first in the primary LiveContainer. Secondary LiveContainer
+        // (multi-LC) hides Sources/Tweaks and has only 2 tabs, so requiring at
+        // least 4 tabs avoids covering its Apps tab.
+        return tabBar.selectedIndex == 0 && tabCount(tabBar) >= 4
     }
 
     private static func hostController(from tabBar: UITabBarController) -> UIViewController? {
@@ -133,6 +177,25 @@ public final class CardSourcesOverlay: NSObject {
             return navigation.topViewController ?? selected
         }
         return selected
+    }
+
+    private static func tabCount(_ tabBar: UITabBarController) -> Int {
+        var count = tabBar.viewControllers?.count ?? 0
+        if #available(iOS 18.0, *) {
+            count = max(count, tabBar.tabs.count)
+        }
+        return count
+    }
+
+    private static func lcLocalized(_ key: String) -> String {
+        let main = NSLocalizedString(key, comment: "")
+        if main != key { return main }
+        if let path = Bundle.main.path(forResource: "en", ofType: "lproj"),
+           let english = Bundle(path: path) {
+            let value = english.localizedString(forKey: key, value: nil, table: nil)
+            if value != key { return value }
+        }
+        return key
     }
 
     private static func keyWindow() -> UIWindow? {
