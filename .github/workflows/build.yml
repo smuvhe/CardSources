@@ -26,7 +26,14 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-path
 
       - name: Build CardSources.dylib
-        run: bash scripts/build.sh
+        run: |
+          set -o pipefail
+          if ! bash scripts/build.sh 2>&1 | tee build.log; then
+            tail -n 60 build.log | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+            exit 1
+          fi
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
