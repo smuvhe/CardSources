@@ -53,6 +53,8 @@ scripts/build.sh       构建脚本（swiftc + clang，arm64 / iOS 16+）
 
 **升级注意**：在更新本模块前，先把旧版 `CardSources.dylib` 从 `Tweaks/UIAddOns/` 删掉，只保留 `Tweaks/` 根目录里这一份，避免两份同时被加载。
 
+**避免冲突**：如果你同时装了 `LC 源列表.dylib`（内部名 `LCSourcesGrid`）等也会接管「源」页面的模块，测本模块前先把它移出 `Tweaks/` 或改名为 `.disabled`，否则两个模块会叠在同一个页面上。
+
 ### 第 2 步：放到 Tweaks 根目录
 
 通过「文件」App：
@@ -99,4 +101,5 @@ scripts/build.sh       构建脚本（swiftc + clang，arm64 / iOS 16+）
 - **3.8.0 不生效**：看上面第 4 步；绝大多数是 `LCLoadTweaksToSelf` 没开、文件没在 Tweaks 根目录、或没有强杀重启。
 - **`Failed to load tweaks`**：通常是 dylib 未签名或架构不对；在 Tweaks 标签页用签名按钮重签后再重启，或把 `dlerror` 文字发我。
 - **想恢复原版源页**：删除 `Tweaks/CardSources.dylib` 后重启即可。
+- **放在 `Tweaks/` 根目录会不会影响里面运行的 App**：本模块在构造入口会检查 `NSUserDefaults.guestAppInfo`，在 guest App 进程里直接退出，只会在 LiveContainer 宿主进程生效。
 - **应用（Apps）标签页样式**：3.8.0 的 Apps 标签由 LC 自身渲染，本模块只接管「源」标签，不改 Apps 标签。如果还想要卡片式应用列表，可另做一个覆盖 Apps 标签的宿主 tweak（同样是这个机制）。
