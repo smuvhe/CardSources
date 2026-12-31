@@ -45,6 +45,7 @@ final class SourceStore: ObservableObject {
     private let defaultsKey = "LCAltStoreSourceURLs"
     private let cacheDirectoryName = "AltStoreSourceCache"
     private var hasLoaded = false
+    private var defaultsObserver: NSObjectProtocol?
 
     // MARK: - Loading
 
@@ -52,8 +53,46 @@ final class SourceStore: ObservableObject {
         guard !hasLoaded else { return }
         hasLoaded = true
         loadStoredSources()
+        // The built-in Sources page (and 3.8.0 deep links) writes the same
+        // defaults key. Keep our list in sync when that happens.
+        defaultsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.syncStoredSourcesIfNeeded()
+            }
+        }
         Task { [weak self] in
             await self?.refreshAllSources()
+        }
+    }
+
+    private func syncStoredSourcesIfNeeded() {
+        let stored = (UserDefaults.standard.array(forKey: defaultsKey) as? [String] ?? [])
+            .compactMap { URL(string: $0) }
+        guard stored != sources.map(\.url) else { return }
+        var updated: [SourceItem] = []
+        for url in stored {
+            if let existing = sources.first(where: { $0.url == url }) {
+                updated.append(existing)
+            } else {
+                var item = SourceItem(url: url, isLoading: true)
+                if let data = cachedData(for: url),
+                   let feed = try? SourceLoader.decode(from: data, baseURL: url) {
+                    item.feed = feed
+                    item.isLoading = false
+                }
+                updated.append(item)
+            }
+        }
+        sources = updated
+        Task { [weak self] in
+            guard let self else { return }
+            for item in self.sources where item.feed == nil && !item.isLoading {
+                await self.refreshSource(item)
+            }
         }
     }
 
@@ -138,8 +177,13 @@ final class SourceStore: ObservableObject {
     @discardableResult
     func install(_ app: SourceApp, version: SourceVersion? = nil) -> Bool {
         guard let downloadURL = version?.downloadURL ?? app.primaryDownloadURL else { return false }
-        guard let helper = NSClassFromString("LCUITweakHelper") as? LCUITabSelection.Type,
-              helper.selectTab("apps") else { return false }
+        if let helper = NSClassFromString("LCUITweakHelper") as? LCUITabSelection.Type {
+            // Nightly AddOns mode.
+            _ = helper.selectTab("apps")
+        } else {
+            // LiveContainer 3.8.0 host-tweak mode.
+            _ = CardSourcesOverlay.selectAppsTab()
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
             NotificationCenter.default.post(
                 name: Notification.Name("InstallAppNotification"),

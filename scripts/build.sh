@@ -36,7 +36,7 @@ xcrun --sdk iphoneos swiftc -emit-library \
   "$OUT/Swift.o" "$OUT/Entry.o" \
   -o "$OUT/$MODULE.dylib" \
   -framework SwiftUI -framework UIKit -framework Foundation \
-  -framework Combine -framework CryptoKit \
+  -framework Combine -framework CryptoKit -lobjc \
   -Xlinker -install_name -Xlinker "@rpath/$MODULE.dylib"
 
 echo "== Done =="

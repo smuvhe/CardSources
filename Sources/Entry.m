@@ -1,8 +1,16 @@
 // CardSources.dylib entry point.
-// Calls into LiveContainer's LCUITweakHelper at runtime (no link dependency on the host).
+//
+// Works in two modes:
+// 1. LiveContainer nightly (UIAddOns): loaded by TweakLoader from
+//    Documents/Tweaks/UIAddOns and registers with LCUITweakHelper.
+// 2. LiveContainer 3.8.0 stable (host tweak): loaded by TweakLoader from
+//    Documents/Tweaks when "LCLoadTweaksToSelf" is enabled. Since 3.8.0 has
+//    no AddOn API, we swizzle UIKit's view-controller lifecycle and tab
+//    selection hooks and let Swift overlay the Sources tab.
 
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
+#import <objc/runtime.h>
 #import "CardSources-Swift.h"
 
 @interface NSUserDefaults (CardSourcesHostScheme)
@@ -18,15 +26,83 @@
 + (void)registerSettingsPage:(UIViewController * (^)(void))builder;
 @end
 
-__attribute__((constructor))
-static void CardSourcesAddOnInit(void) {
-    Class<CardSourcesTweakHelper> helper =
-        (Class<CardSourcesTweakHelper>)NSClassFromString(@"LCUITweakHelper");
-    if (!helper) {
+static void csScheduleRefresh(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [CardSourcesOverlay refreshOverlay];
+    });
+}
+
+// MARK: - LiveContainer 3.8.0 host hooks
+
+static IMP csOrigViewDidAppear = NULL;
+static IMP csOrigViewWillAppear = NULL;
+static IMP csOrigViewDidLayout = NULL;
+static IMP csOrigSetSelectedIndex = NULL;
+static IMP csOrigSetSelectedVC = NULL;
+
+static void csViewDidAppear(id self, SEL _cmd) {
+    if (csOrigViewDidAppear) {
+        ((void (*)(id, SEL))csOrigViewDidAppear)(self, _cmd);
+    }
+    csScheduleRefresh();
+}
+
+static void csViewWillAppear(id self, SEL _cmd) {
+    if (csOrigViewWillAppear) {
+        ((void (*)(id, SEL))csOrigViewWillAppear)(self, _cmd);
+    }
+    csScheduleRefresh();
+}
+
+static void csViewDidLayout(id self, SEL _cmd) {
+    if (csOrigViewDidLayout) {
+        ((void (*)(id, SEL))csOrigViewDidLayout)(self, _cmd);
+    }
+    csScheduleRefresh();
+}
+
+static void csSetSelectedIndex(id self, SEL _cmd, NSUInteger index) {
+    if (csOrigSetSelectedIndex) {
+        ((void (*)(id, SEL, NSUInteger))csOrigSetSelectedIndex)(self, _cmd, index);
+    }
+    csScheduleRefresh();
+}
+
+static void csSetSelectedVC(id self, SEL _cmd, UIViewController *controller) {
+    if (csOrigSetSelectedVC) {
+        ((void (*)(id, SEL, UIViewController *))csOrigSetSelectedVC)(self, _cmd, controller);
+    }
+    csScheduleRefresh();
+}
+
+static void csInstallHook(Class cls, SEL sel, IMP replacement, IMP *original) {
+    if (!cls || !sel || !original) {
         return;
     }
+    Method method = class_getInstanceMethod(cls, sel);
+    if (!method) {
+        return;
+    }
+    if (*original != NULL) {
+        return; // already installed
+    }
+    *original = method_getImplementation(method);
+    method_setImplementation(method, replacement);
+}
 
-    // Only register inside the main LiveContainer host process.
+static void csInstallLegacyHooks(void) {
+    csInstallHook([UIViewController class], @selector(viewDidAppear:), (IMP)csViewDidAppear, &csOrigViewDidAppear);
+    csInstallHook([UIViewController class], @selector(viewWillAppear:), (IMP)csViewWillAppear, &csOrigViewWillAppear);
+    csInstallHook([UIViewController class], @selector(viewDidLayoutSubviews), (IMP)csViewDidLayout, &csOrigViewDidLayout);
+    csInstallHook([UITabBarController class], @selector(setSelectedIndex:), (IMP)csSetSelectedIndex, &csOrigSetSelectedIndex);
+    csInstallHook([UITabBarController class], @selector(setSelectedViewController:), (IMP)csSetSelectedVC, &csOrigSetSelectedVC);
+    csScheduleRefresh();
+}
+
+// MARK: - Entry
+
+__attribute__((constructor))
+static void CardSourcesAddOnInit(void) {
     NSString *scheme = nil;
     if ([NSUserDefaults respondsToSelector:@selector(lcAppUrlScheme)]) {
         scheme = [NSUserDefaults lcAppUrlScheme];
@@ -35,18 +111,27 @@ static void CardSourcesAddOnInit(void) {
         return;
     }
 
-    // External add-ons are loaded before the built-in LCSourceManagerAddOn, and
-    // LCUITweakHelper ignores duplicate tab tags - so registering "sources"
-    // here takes over the Sources tab.
-    [helper registerTabBarItem:^{
-        return [CardSourcesBridge makeRootViewController];
-    } tag:@"sources"
-       tabBarText:NSLocalizedString(@"lc.tabView.sources", nil)
-       tabBarSystemImage:@"books.vertical"];
+    Class helperClass = NSClassFromString(@"LCUITweakHelper");
+    if (helperClass) {
+        // Nightly AddOns mode. External add-ons are loaded before the built-in
+        // LCSourceManagerAddOn and duplicate tab tags are ignored, so
+        // registering "sources" here takes over the Sources tab.
+        Class<CardSourcesTweakHelper> helper = (Class<CardSourcesTweakHelper>)helperClass;
+        [helper registerTabBarItem:^{
+            return [CardSourcesBridge makeRootViewController];
+        } tag:@"sources"
+           tabBarText:NSLocalizedString(@"lc.tabView.sources", nil)
+           tabBarSystemImage:@"books.vertical"];
 
-    [helper registerURLHandlerForHost:@"source" handler:[CardSourcesURLHandler shared]];
+        [helper registerURLHandlerForHost:@"source" handler:[CardSourcesURLHandler shared]];
 
-    [helper registerSettingsPage:^{
-        return [CardSourcesBridge makeSettingsViewController];
-    }];
+        [helper registerSettingsPage:^{
+            return [CardSourcesBridge makeSettingsViewController];
+        }];
+        return;
+    }
+
+    // LiveContainer 3.8.0 stable: no AddOn API. Run as a host tweak loaded via
+    // LCLoadTweaksToSelf and overlay the Sources tab.
+    csInstallLegacyHooks();
 }
