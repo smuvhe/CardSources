@@ -1,0 +1,32 @@
+name: Build CardSources AddOn
+
+on:
+  push:
+    branches: [main, master]
+    paths-ignore:
+      - "**.md"
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version || true
+          swift --version || true
+          xcrun --sdk iphoneos --show-sdk-path
+
+      - name: Build CardSources.dylib
+        run: bash scripts/build.sh
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CardSources.dylib
+          path: build/CardSources.dylib
+          if-no-files-found: error
