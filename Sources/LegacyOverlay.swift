@@ -35,7 +35,7 @@ public final class CardSourcesOverlay: NSObject {
             return false
         }
         let localized = NSLocalizedString("lc.tabView.apps", comment: "")
-        let titles = Set([localized, "搴旂敤", "Apps"])
+        let titles = Set([localized, "Apps"])
         if let items = tabBar.tabBar.items {
             for (index, item) in items.enumerated() {
                 if let title = item.title, titles.contains(title) {
@@ -111,11 +111,11 @@ public final class CardSourcesOverlay: NSObject {
 
     private static func selectedTabIsSources(_ tabBar: UITabBarController) -> Bool {
         let sourcesTitle = NSLocalizedString("lc.tabView.sources", comment: "")
-        let titles = Set([sourcesTitle, "婧?, "Sources"])
+        let titles = Set([sourcesTitle, "Sources"])
         if let title = tabBar.selectedViewController?.tabBarItem.title,
            !title.isEmpty {
-            // A real title is authoritative (in particular "Search"/"鎼滅储"
-            // on iOS 26+ must not be treated as the Sources tab).
+            // A real title is authoritative (in particular "Search" on
+            // iOS 26+ must not be treated as the Sources tab).
             return titles.contains(title)
         }
         if let title = tabBar.selectedViewController?.title, !title.isEmpty {
