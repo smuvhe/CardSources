@@ -60,7 +60,7 @@ final class SourceStore: ObservableObject {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            Task { [weak self] in
                 self?.syncStoredSourcesIfNeeded()
             }
         }
