@@ -15,6 +15,7 @@
 
 @interface NSUserDefaults (CardSourcesHostScheme)
 + (NSString *)lcAppUrlScheme;
++ (NSDictionary *)guestAppInfo;
 @end
 
 @protocol CardSourcesTweakHelper <NSObject>
@@ -101,8 +102,30 @@ static void csInstallLegacyHooks(void) {
 
 // MARK: - Entry
 
+// Tweaks in Documents/Tweaks are also injected into every guest app.
+// In a guest process LiveContainer sets guestAppInfo before loading tweaks;
+// in the host UI process guestAppInfo stays nil. Installing our hooks inside
+// guest apps would overlay unrelated tab bars there, so bail out early.
+static BOOL csIsHostProcess(void) {
+    if ([NSUserDefaults respondsToSelector:@selector(guestAppInfo)]) {
+        return [NSUserDefaults guestAppInfo] == nil;
+    }
+    // Fallback used by LCSourcesGrid: the host's Documents folder contains
+    // the Applications directory, guest containers normally do not.
+    NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    if (docs.length == 0) {
+        return NO;
+    }
+    BOOL isDir = NO;
+    NSString *appsDir = [docs stringByAppendingPathComponent:@"Applications"];
+    return [[NSFileManager defaultManager] fileExistsAtPath:appsDir isDirectory:&isDir] && isDir;
+}
+
 __attribute__((constructor))
 static void CardSourcesAddOnInit(void) {
+    if (!csIsHostProcess()) {
+        return;
+    }
     NSString *scheme = nil;
     if ([NSUserDefaults respondsToSelector:@selector(lcAppUrlScheme)]) {
         scheme = [NSUserDefaults lcAppUrlScheme];
